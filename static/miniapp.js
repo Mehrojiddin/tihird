@@ -4,6 +4,7 @@ tg?.ready(); tg?.expand();
 const $ = id => document.getElementById(id);
 const suits = ['♠','♥','♦','♣'], ranks = ['6','7','8','9','10','В','Д','К','Т'];
 let state = null, target = null, busy = false, polling = false;
+let pollTask = null;
 const text = (node, value) => { node.textContent = value; return node; };
 const el = (tag, value, cls) => {const n=document.createElement(tag); if(value!==undefined)n.textContent=value; if(cls)n.className=cls; return n;};
 function error(message) {$('error').hidden=!message; $('error').textContent=message || '';}
@@ -14,8 +15,11 @@ async function api(body) {
   text($('connection'),'На связи'); return data;
 }
 async function action(op, extra={}) {
-  if(busy || polling)return; busy=true; document.body.classList.add('working'); error('');
-  try { const data=await api({op,code:state?.code,revision:state?.revision,deal:state?.deal,stamp:state?.stamp,...extra});
+  if(busy)return;
+  // Keep the stamp of the cards actually clicked, even if polling changes the round.
+  const intent={op,code:state?.code,revision:state?.revision,deal:state?.deal,stamp:state?.stamp,...extra};
+  busy=true; document.body.classList.add('working'); error('');
+  try { if(pollTask)await pollTask; const data=await api(intent);
     target=null; if(data.closed){state=null;await menu();}else{state=data;render();}
   }catch(e){error(e.message); if(state)await refresh();}
   finally{busy=false;document.body.classList.remove('working');}
@@ -45,6 +49,7 @@ function render() {
   s.players.filter(p=>p.id!==s.you).forEach(p=>{const d=el('div',undefined,'player'+(p.id===s.defender&&!s.finished?' defender':''));d.append(el('div',p.id<0?'🤖':p.name.slice(0,1),'avatar'),el('b',p.name),el('span',`Команда ${p.team+1} · ${p.count} карт`));const backs=el('div',undefined,'mini-backs');for(let i=0;i<Math.min(p.count,6);i++)backs.append(el('i'));d.append(backs);others.append(d);});
   const table=$('table');table.replaceChildren();
   if(target!==null && !(String(target) in s.defenses))target=null;
+  if(target===null && Object.keys(s.defenses).length===1)target=Number(Object.keys(s.defenses)[0]);
   s.table.forEach(([a,b],i)=>{const pair=el('div',undefined,'pair');const selectable=String(i) in s.defenses;
     const c=card(a,selectable?()=>{target=i;render();}:null,selectable);if(target===i)c.classList.add('selected');pair.append(c);
     if(b!==null){const cover=card(b);cover.classList.add('covered');pair.append(cover);}table.append(pair);});
@@ -68,12 +73,12 @@ function render() {
   $('events').replaceChildren(...s.events.map(e=>el('p',e)));
 }
 async function menu(){state=null;target=null;$('menu').hidden=false;$('room').hidden=true;try{const d=await api({op:'list'});$('saved').replaceChildren(...d.rooms.map(r=>button('Вернуться: '+r.code,()=>action('state',{code:r.code}),'quiet')));}catch(e){error(e.message);}}
-async function refresh(){const code=state?.code;if(!code)return;try{const d=await api({op:'state',code});if(state?.code===code){state=d;render();}}catch(e){text($('connection'),'Нет связи');error(e.message);}}
+async function refresh(){const code=state?.code;if(!code)return;try{const d=await api({op:'state',code});if(state?.code===code && (state.revision!==d.revision || state.deal!==d.deal)){state=d;render();}}catch(e){text($('connection'),'Нет связи');error(e.message);}}
 $('home').onclick=()=>{if(!busy&&!polling)menu();};
 $('start').onclick=()=>action('start');
 $('close').onclick=()=>{if(confirm('Закрыть этот стол? Партия и прогресс серии будут потеряны.'))action('close');};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(state.code);text($('copy'),'Код скопирован');}catch{error('Код для друзей: '+state.code);}};
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>action('create',{mode:b.dataset.mode}));
 $('join').onsubmit=e=>{e.preventDefault();action('join',{code:$('code').value.trim().toUpperCase()});};
-setInterval(async()=>{if(state&&!busy&&!polling&&!document.hidden){polling=true;try{await refresh();}finally{polling=false;}}},2500);
+setInterval(async()=>{if(state&&!busy&&!polling&&!document.hidden){polling=true;pollTask=refresh();try{await pollTask;}finally{polling=false;pollTask=null;}}},2500);
 menu();
