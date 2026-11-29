@@ -279,7 +279,7 @@ class RegressionTests(unittest.TestCase):
             bot.main()
         handlers = application.handlers[0]
         commands = set().union(*(h.commands for h in handlers if isinstance(h, CommandHandler)))
-        self.assertTrue({'start', 'football', 'durak', 'durak_cancel'} <= commands)
+        self.assertTrue({'start', 'football', 'durak', 'durak_teams', 'durak_cancel'} <= commands)
         self.assertTrue(any(isinstance(h, PollAnswerHandler) for h in handlers))
         self.assertTrue(any(isinstance(h, CallbackQueryHandler) for h in handlers))
 
