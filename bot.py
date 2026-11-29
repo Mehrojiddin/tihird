@@ -2,6 +2,7 @@ import os
 import random
 import threading
 import asyncio
+import logging
 from flask import Flask
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, PollAnswerHandler
@@ -80,6 +81,7 @@ async def periodic_report(bot, poll_id: str, chat_id: int):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
+        print("Telegram /start received", flush=True)
         await update.message.reply_text(
             "⚽ Салом! Ман боти футболи гурӯҳ ҳастам.\n\n"
             "Барои оғоз кардани овоздиҳӣ нависед: /football\n\n"
@@ -87,6 +89,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "🤝 Командный дурак 2 на 2: /durak_teams в группе.\n"
             "Для получения карт нажмите «Присоединиться» в группе."
         )
+        print("Telegram /start replied", flush=True)
 
 async def football(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_chat:
@@ -139,6 +142,16 @@ async def poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await context.bot.send_message(chat_id=chat_id, text=text)
 
+async def log_telegram_identity(application):
+    # initialize() has already authenticated with getMe. Never log tokens/URLs.
+    print(f"Telegram authenticated as @{application.bot.username}", flush=True)
+
+
+async def log_telegram_error(update, context):
+    # Exception text and updates may contain tokens or private messages.
+    print(f"Telegram update error: {type(context.error).__name__}", flush=True)
+
+
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is not set")
@@ -146,7 +159,12 @@ def main():
     threading.Thread(target=run_web, daemon=True).start()
     asyncio.set_event_loop(asyncio.new_event_loop())
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    runtime_log = logging.getLogger("telegram.ext.Application")
+    runtime_log.setLevel(logging.INFO)
+    if not runtime_log.handlers:
+        runtime_log.addHandler(logging.StreamHandler())
+    app = Application.builder().token(BOT_TOKEN).post_init(log_telegram_identity).build()
+    app.add_error_handler(log_telegram_error)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("football", football))
     app.add_handler(PollAnswerHandler(poll_answer))
