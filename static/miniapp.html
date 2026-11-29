@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Дурак · 2 на 2</title><link rel="stylesheet" href="/static/miniapp.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/static/miniapp.js"></script></head>
+<body><main>
+<header><button id="home" class="quiet" aria-label="Вернуться в меню">← Меню</button><strong>ДУРАК <small>2 × 2</small></strong><span id="connection">Подключение…</span></header>
+<p id="error" role="alert" hidden></p>
+<section id="menu"><div class="hero"><span class="eyebrow">КАРТЫ НА СТОЛ</span><h1>Ваш ход.</h1><p>Две команды. Один стол.<br>От шестёрок до дамы пик.</p><div class="hero-cards" aria-hidden="true"><span>Т<br>♠</span><span class="red">К<br>♥</span><span>Д<br>♣</span></div></div>
+<div class="choices"><button data-mode="solo"><b>Играть с компьютерами</b><small>Вы + напарник против двух соперников</small><span>↗</span></button><button data-mode="teams"><b>Собрать друзей</b><small>Четыре игрока · выбор команд · код стола</small><span>↗</span></button><button data-mode="lesson"><b>Проверить погоны</b><small>Учебные концовки · все 10 ступеней</small><span>↗</span></button></div>
+<form id="join"><label for="code">Пригласили за стол?</label><div><input id="code" maxlength="10" placeholder="Код стола" autocomplete="off" required><button>Войти</button></div></form>
+<div id="saved"></div><p class="muted">Столы приложения отдельны от игр в чате. Перезапуск сервера сбрасывает партии и погоны. После 2 часов без ходов стол закрывается.</p></section>
+<section id="room" hidden><div class="room-heading"><div><span class="eyebrow" id="mode-name"></span><h2 id="room-title"></h2></div><button id="copy" class="quiet">Код стола</button></div>
+<div id="progress"></div><details id="lesson" hidden><summary>Как проверить погон</summary><p>Учебная концовка: сходите тузом, завершите взятие, затем повторите с королём. После двух взятий нажмите «Поставить погон».</p></details>
+<section id="lobby" hidden><h3>Выберите команду</h3><div id="teams"></div><p>Передайте код друзьям. Каждый открывает «Играть» в боте и вводит код.</p><button id="start">Начать игру</button></section>
+<section id="game" hidden><div id="opponents"></div><div class="felt"><div class="deck"><div class="back">✦</div><div id="trump"></div><small id="deck-count"></small></div><div id="table"></div><div id="empty-table">Стол свободен</div><div id="discard"></div></div>
+<p id="turn" role="status" aria-live="polite"></p><div id="actions"></div><div class="hand-heading"><strong>Ваша рука</strong><small id="hand-hint">Нажмите карту, чтобы сходить</small></div><div id="hand"></div><details><summary>Последние действия компьютеров</summary><div id="events"></div></details></section>
+<button id="close" class="quiet danger">Закрыть стол</button></section>
+</main></body></html>
