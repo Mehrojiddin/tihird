@@ -580,6 +580,7 @@ class Durak:
                 return
             if chat.type not in ("group", "supergroup"):
                 return
+            print(f"Telegram durak command received: mode={mode}", flush=True)
             room = self.rooms.get(chat.id)
             if room is None or (room.game and room.game.finished
                                 and (room.series is None or room.series.winner is not None)):

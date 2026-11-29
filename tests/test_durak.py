@@ -275,7 +275,7 @@ class RegressionTests(unittest.TestCase):
         with patch.object(bot, 'BOT_TOKEN', '123:TEST'), patch.object(bot.threading, 'Thread'), \
                 patch.object(bot.Application, 'builder') as builder, \
                 patch.object(Application, 'run_polling'):
-            builder.return_value.token.return_value.build.return_value = application
+            builder.return_value.token.return_value.post_init.return_value.build.return_value = application
             bot.main()
         handlers = application.handlers[0]
         commands = set().union(*(h.commands for h in handlers if isinstance(h, CommandHandler)))
