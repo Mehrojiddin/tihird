@@ -371,6 +371,84 @@ class TeamSeries:
         return self.game
 
 
+def setup_pogon_lesson(game):
+    """A clearly labelled late-game exercise, not a random deal or real score.
+
+No pickup history is fabricated: the trainee must complete both pickup rounds
+through the same engine before the normal pogon button becomes available.
+"""
+    human, partner = game.teams[0]
+    first, second = game.teams[1]
+    stage = game.targets[0]
+    if stage == 9:
+        game.hands = {human: [17, 16, 6], partner: [], first: [9, 10, 11], second: [12, 13, 14]}
+        game.trump, game.trump_card = 0, 8
+    else:
+        game.hands = {human: [8, 7, 9 + stage], partner: [18 + stage],
+                      first: [0, 1, 2], second: [3, 4, 5]}
+        game.trump, game.trump_card = 3, 35
+    game.deck = []
+    used = {c for hand in game.hands.values() for c in hand}
+    game.discard = [c for c in range(36) if c not in used]
+    game.active = [p for p in game.players if game.hands[p]]
+    game.attacker_seat = 0
+    game.pickup_streak.clear()
+    game._new_round()
+
+
+def computer_action(game, computers, lesson=False):
+    """Choose one legal action, or None when human input is needed.
+
+The basic policy uses its own cards, table and public counts. It asks the
+engine whether a joint pogon is available but never selects a human's card.
+"""
+    if game.finished:
+        return None
+    attackers = [p for p in game.active if game.is_attacking(p)]
+    bots = [p for p in attackers if p in computers and game.hands[p]]
+    awaiting_consent = False
+    for p in bots:
+        try:
+            game.pogon_plan(p)
+        except RuleError:
+            continue
+        if p not in game.pogon_consents:
+            return p, "pogon", ()
+        awaiting_consent = True
+    if awaiting_consent:
+        return None  # Joint pair awaits another contributor's consent.
+    if game.table and not game.taking:
+        target = next((i for i, (_, b) in enumerate(game.table) if b is None), None)
+        if target is not None:
+            if game.defender not in computers:
+                return None
+            cards = [c for c in game.hands[game.defender] if beats(c, game.table[target][0], game.trump)]
+            if cards:
+                card = min(cards, key=lambda c: (c // 9 == game.trump, c % 9, c))
+                return game.defender, "defend", (card, target)
+            return game.defender, "take", ()
+    humans_waiting = [p for p in attackers if p not in computers and game.hands[p] and p not in game.passed]
+    if humans_waiting and (game.table or lesson):
+        return None
+    for p in bots:
+        if p in game.passed:
+            continue
+        cards = [c for c in game.hands[p] if game.can_attack(p, c)]
+        if cards and not lesson:
+            card = min(cards, key=lambda c: (c // 9 == game.trump, c % 9, c))
+            return p, "attack", (card,)
+        if game.table:
+            return p, "pass", ()
+    return None
+
+
+def apply_computer_action(game, action):
+    player, name, args = action
+    method = {"attack": game.attack, "defend": game.defend, "take": game.take,
+              "pass": game.pass_turn, "pogon": game.declare_pogon}[name]
+    method(player, *args)
+
+
 @dataclass
 class Room:
     chat_id: int
@@ -386,6 +464,10 @@ class Room:
     mode: str = "classic"
     team_choices: dict = field(default_factory=dict)
     series: object = None
+    computers: set = field(default_factory=set)
+    lesson: bool = False
+    computer_events: list = field(default_factory=list)
+    computer_pending: bool = False
 
     def data(self, action, *args):
         return ":".join(map(str, ("dk", self.token, self.revision, action, *args)))
@@ -424,9 +506,51 @@ class Durak:
             lines.append(f"🏆 Серия завершена! Победила команда {series.winner + 1}.")
         return "\n".join(lines) + "\n"
 
+    def advance_computers(self, room, max_steps=200):
+        if not room.computers or not room.game:
+            return
+        room.computer_pending = False
+        for _ in range(max_steps):
+            action = computer_action(room.game, room.computers, room.lesson)
+            if action is None:
+                break
+            player, name, args = action
+            apply_computer_action(room.game, action)
+            descriptions = {"attack": "подкинул", "defend": "побил", "take": "берёт",
+                            "pass": "больше не подкидывает", "pogon": "подтвердил погон"}
+            event = f"{room.names[player]}: {descriptions[name]}"
+            if name in ("attack", "defend"):
+                event += " " + label(args[0])
+            room.computer_events = (room.computer_events + [event])[-6:]
+            room.revision += 1
+            room.updated = time.monotonic()
+            room.series.record_result()
+        else:
+            # Bound CPU work under the shared lock. A rare long bot-only tail
+            # remains resumable rather than hanging the whole Telegram bot.
+            room.computer_pending = computer_action(room.game, room.computers, room.lesson) is not None
+
+    def solo_note(self, room):
+        if not room.computers:
+            return ""
+        title = "🧪 Учебная серия погон" if room.lesson else "🤖 Тренировка: вы и три компьютера"
+        note = title + "\nКоманда 1: вы и Компьютер 1. Команда 2: Компьютер 2 и Компьютер 3.\n"
+        if room.lesson:
+            note += ("Это подготовленная концовка, не случайная раздача. Сначала сходите тузом, "
+                     "затем королём, каждый раз завершив взятие кнопкой «Больше не подкидываю». "
+                     "Потом подтвердите погон. Прогресс только в этой учебной серии.\n")
+        if room.computer_events:
+            note += "Последние действия:\n" + "\n".join(room.computer_events) + "\n"
+        return note + "\n"
+
     def summary(self, room):
         g = room.game
         if not g:
+            if room.computers:
+                return ("🤖 Дурак 2 на 2 с компьютерами\nВы + компьютер против двух компьютеров.\n\n"
+                        "«Начать игру» — случайная раздача по обычным командным правилам.\n"
+                        "«Проверить погоны» — отдельная учебная серия подготовленных концовок "
+                        "от шестёрок до дамы пик.\n\nОтмена: /durak_cancel")
             if room.mode == "teams":
                 teams = "\n".join(f"Команда {t + 1}: " + (", ".join(
                     room.names[p] for p in room.names if room.team_choices.get(p) == t) or "пусто")
@@ -449,7 +573,7 @@ class Durak:
                     result += f"\nПогон {POGONS[g.targets[g.awarded_pogon]]} засчитан: +1 ступень."
                 else:
                     result += "\nПогон не засчитан. Прогресс обеих команд сохранён."
-                return result + "\n\n" + self.series_summary(room)
+                return self.solo_note(room) + result + "\n\n" + self.series_summary(room)
             return (f"🃏 Игра окончена! Проиграл: {room.names[g.loser]}." if g.loser is not None
                     else "🃏 Игра окончена! Ничья — все остались без карт.")
         table = "\n".join(f"{i + 1}. {label(a)} → {label(b) if b is not None else '…'}"
@@ -467,7 +591,7 @@ class Durak:
             team_text += (self.series_summary(room) + f"Взяли подряд: {streak}.\n"
                           + ("Подготовка к погону выполнена.\n" if g.pogon_ready(g.team_of[g.attacker])
                              else "Перед погоном заставьте соперников взять подряд по очереди.\n"))
-        return (f"🃏 {room.title}\nКозырь: {label(g.trump_card)} · В колоде: {len(g.deck)}\n"
+        return (self.solo_note(room) + f"🃏 {room.title}\nКозырь: {label(g.trump_card)} · В колоде: {len(g.deck)}\n"
                 f"Ходит: {room.names[g.attacker]}\nЗащищается: {room.names[g.defender]}\n\n"
                 f"{team_text}{table}\n\n{counts}\n\n"
                 + ("Защищающийся берёт. Можно ещё подкинуть или нажать «Больше не подкидываю»."
@@ -476,6 +600,9 @@ class Durak:
 
     def lobby_markup(self, room, username):
         rows = [[Button("Открыть бота", url=f"https://t.me/{username}?start=durak")]]
+        if room.computers:
+            return Markup([[room.button("Начать игру", "start"),
+                            room.button("Проверить погоны", "lesson")]])
         if room.mode == "teams":
             rows.append([room.button("Команда 1", "team", 0), room.button("Команда 2", "team", 1)])
             rows.append([room.button("Начать игру", "start")])
@@ -543,6 +670,8 @@ class Durak:
         failures = []
         if room.game:
             for player in room.names:
+                if player in room.computers:
+                    continue  # Synthetic IDs must never reach Telegram API.
                 try:
                     text, markup = self.hand(room, player)
                     room.private_messages[player] = await self.put(
@@ -556,6 +685,8 @@ class Durak:
         markup = self.lobby_markup(room, bot.username) if not room.game else Markup([])
         if room.series and room.game.finished and room.series.winner is None:
             markup = Markup([[room.button("Следующая партия · сохранить погоны", "next")]])
+        elif room.computer_pending:
+            markup = Markup([[room.button("Продолжить ходы компьютеров", "resume_ai")]])
         try:
             room.message_id = await self.put(bot, room.chat_id, room.message_id, text, markup)
         except TelegramError:
@@ -591,6 +722,25 @@ class Durak:
     async def teams_command(self, update, context):
         await self.command(update, context, mode="teams")
 
+    async def solo_command(self, update, context):
+        async with self.lock:
+            self.expire()
+            chat, user = update.effective_chat, update.effective_user
+            if not chat or not user or chat.type not in ("private", "group", "supergroup"):
+                return
+            room = self.rooms.get(chat.id)
+            if room is not None:
+                await update.effective_message.reply_text(
+                    "Здесь уже есть игра или серия. Завершите её через /durak_cancel, "
+                    "либо отправьте /durak_solo в личном чате бота.")
+                return
+            room = Room(chat.id, user.id, "Тренировка 2 на 2", mode="teams",
+                        names={user.id: user.full_name[:80], -1: "🤖 Компьютер 1",
+                               -2: "🤖 Компьютер 2", -3: "🤖 Компьютер 3"},
+                        computers={-1, -2, -3}, team_choices={user.id: 0, -1: 0, -2: 1, -3: 1})
+            self.rooms[chat.id] = room
+            await self.publish(room, context.bot)
+
     async def cancel(self, update, context):
         async with self.lock:
             chat, user = update.effective_chat, update.effective_user
@@ -625,7 +775,11 @@ class Durak:
                 user = query.from_user
                 if not query.message:
                     raise RuleError("Откройте исходное сообщение игры.")
-                if action == "next":
+                if action == "resume_ai":
+                    if (not room.computers or not room.computer_pending or user.id != room.host
+                            or query.message.chat.id != room.chat_id or int(revision) != room.revision):
+                        raise RuleError("Эта кнопка недоступна или устарела.")
+                elif action == "next":
                     if (query.message.chat.id != room.chat_id or room.series is None
                             or not room.game.finished or int(revision) != room.revision):
                         raise RuleError("Кнопка следующей партии устарела или партия ещё идёт.")
@@ -633,9 +787,13 @@ class Durak:
                         raise RuleError("Следующую партию начинает создатель серии.")
                     if room.series.winner is not None:
                         raise RuleError("Серия завершена. Новая серия: /durak_teams.")
-                elif action in ("join", "start", "team", "mode"):
+                elif action in ("join", "start", "team", "mode", "lesson"):
+                    if action == "lesson" and not room.computers:
+                        raise RuleError("Учебные погоны доступны только в /durak_solo.")
                     if query.message.chat.id != room.chat_id or room.game:
                         raise RuleError("Набор в эту игру уже закрыт.")
+                    if room.computers and (user.id != room.host or action not in ("start", "lesson")):
+                        raise RuleError("Это личная тренировка создателя с компьютерами.")
                 else:
                     if (not room.game or user.id not in room.names
                             or query.message.chat.type != "private" or query.message.chat.id != user.id):
@@ -686,7 +844,7 @@ class Durak:
                         raise RuleError("Откройте @" + context.bot.username
                                         + ", нажмите Start и снова присоединитесь.") from None
                     room.names[user.id] = user.full_name[:80]
-                elif action in ("start", "next"):
+                elif action in ("start", "next", "lesson"):
                     if user.id != room.host:
                         raise RuleError("Начать игру может только её создатель.")
                     if room.mode == "teams":
@@ -696,15 +854,23 @@ class Durak:
                     elif not 2 <= len(room.names) <= 6:
                         raise RuleError("Для начала нужны от 2 до 6 игроков.")
                     for player, name in room.names.items():
+                        if player in room.computers:
+                            continue
                         try:
                             await context.bot.send_message(chat_id=player, text="Проверка связи перед раздачей 🃏")
                         except TelegramError:
                             raise RuleError(f"Не удалось написать игроку {name}. Он должен открыть бота.") from None
                     if room.mode == "teams":
-                        if action == "start":
+                        if action == "lesson" and not room.computers:
+                            raise RuleError("Учебные погоны доступны только в /durak_solo.")
+                        if action in ("start", "lesson"):
+                            room.lesson = action == "lesson"
                             teams = [[p for p in room.names if room.team_choices[p] == t] for t in (0, 1)]
                             room.series = TeamSeries(teams)
                         room.game = room.series.next_game()
+                        if room.lesson:
+                            setup_pogon_lesson(room.game)
+                        room.computer_events.clear()
                         room.token = secrets.token_hex(6)  # Old-deal buttons can never play the new hand.
                     else:
                         room.game = Game(list(room.names))
@@ -725,12 +891,15 @@ class Durak:
                     room.game.pass_turn(user.id)
                 elif action == "pogon" and isinstance(room.game, TeamGame):
                     room.game.declare_pogon(user.id)
+                elif action == "resume_ai":
+                    pass  # advance_computers below resumes the bounded batch.
                 else:
                     raise RuleError("Неизвестное действие.")
                 room.revision += 1
                 room.updated = time.monotonic()
                 if room.series:
                     room.series.record_result()
+                self.advance_computers(room)
                 await query.answer()
                 await self.publish(room, context.bot)
             except (RuleError, ValueError, IndexError, TypeError) as exc:
@@ -744,6 +913,7 @@ def register_durak(application):
     controller = Durak()
     application.add_handler(CommandHandler("durak", controller.command))
     application.add_handler(CommandHandler("durak_teams", controller.teams_command))
+    application.add_handler(CommandHandler("durak_solo", controller.solo_command))
     application.add_handler(CommandHandler("durak_cancel", controller.cancel))
     application.add_handler(CallbackQueryHandler(controller.callback, pattern=r"^dk:"))
     return controller

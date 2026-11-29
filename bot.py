@@ -87,6 +87,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Барои оғоз кардани овоздиҳӣ нависед: /football\n\n"
             "🃏 Подкидной дурак: /durak в группе.\n"
             "🤝 Командный дурак 2 на 2: /durak_teams в группе.\n"
+            "🤖 Игра с тремя компьютерами и проверка погон: /durak_solo.\n"
             "Для получения карт нажмите «Присоединиться» в группе."
         )
         print("Telegram /start replied", flush=True)
