@@ -5,6 +5,7 @@ import asyncio
 from flask import Flask
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, PollAnswerHandler
+from durak import register_durak
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 REPORT_INTERVAL_SECONDS = 3 * 60 * 60
@@ -81,7 +82,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message:
         await update.message.reply_text(
             "⚽ Салом! Ман боти футболи гурӯҳ ҳастам.\n\n"
-            "Барои оғоз кардани овоздиҳӣ нависед: /football"
+            "Барои оғоз кардани овоздиҳӣ нависед: /football\n\n"
+            "🃏 Подкидной дурак: /durak в группе.\n"
+            "Для получения карт нажмите «Присоединиться» в группе."
         )
 
 async def football(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -146,6 +149,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("football", football))
     app.add_handler(PollAnswerHandler(poll_answer))
+    register_durak(app)
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
