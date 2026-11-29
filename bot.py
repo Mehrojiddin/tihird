@@ -4,9 +4,10 @@ import threading
 import asyncio
 import logging
 from flask import Flask
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, MenuButtonWebApp
 from telegram.ext import Application, CommandHandler, ContextTypes, PollAnswerHandler
 from durak import register_durak
+from miniapp import install as install_miniapp
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 REPORT_INTERVAL_SECONDS = 3 * 60 * 60
@@ -45,6 +46,21 @@ poll_votes = {}
 report_tasks = {}
 
 web = Flask(__name__)
+mini_tables = install_miniapp(web, lambda: BOT_TOKEN)
+MINIAPP_URL = os.getenv('MINIAPP_URL', 'https://footballbozibot.onrender.com/play').strip()
+
+
+def play_markup(private=True):
+    button = (InlineKeyboardButton('Играть 🃏', web_app=WebAppInfo(MINIAPP_URL)) if private
+              else InlineKeyboardButton('Играть 🃏', url='https://t.me/Footballbozibot?start=play'))
+    return InlineKeyboardMarkup([[button]])
+
+
+async def play(update, context):
+    if update.effective_message:
+        await update.effective_message.reply_text(
+            '🃏 Дурак 2 на 2 — откройте стол. Играйте с друзьями или тремя компьютерами.',
+            reply_markup=play_markup(update.effective_chat.type == 'private'))
 
 @web.get("/")
 def health():
@@ -88,7 +104,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "🃏 Подкидной дурак: /durak в группе.\n"
             "🤝 Командный дурак 2 на 2: /durak_teams в группе.\n"
             "🤖 Игра с тремя компьютерами и проверка погон: /durak_solo.\n"
-            "Для получения карт нажмите «Присоединиться» в группе."
+            "Для получения карт нажмите «Присоединиться» в группе.",
+            reply_markup=play_markup(update.effective_chat.type == 'private')
         )
         print("Telegram /start replied", flush=True)
 
@@ -146,6 +163,11 @@ async def poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def log_telegram_identity(application):
     # initialize() has already authenticated with getMe. Never log tokens/URLs.
     print(f"Telegram authenticated as @{application.bot.username}", flush=True)
+    try:
+        await application.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
+            text='Играть', web_app=WebAppInfo(MINIAPP_URL)))
+    except Exception as exc:
+        print(f'Mini App menu setup failed: {type(exc).__name__}', flush=True)
 
 
 async def log_telegram_error(update, context):
@@ -167,6 +189,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).post_init(log_telegram_identity).build()
     app.add_error_handler(log_telegram_error)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("play", play))
     app.add_handler(CommandHandler("football", football))
     app.add_handler(PollAnswerHandler(poll_answer))
     register_durak(app)
